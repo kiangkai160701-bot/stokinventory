@@ -343,6 +343,7 @@ html,body{background:var(--bg-app);color:var(--ink)}
 .permission-option{display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:9px;background:#fff7f8;font-size:calc(11px * var(--ts,1));color:#765a69}
 .permission-option input{accent-color:var(--acc);width:15px;height:15px}
 .permission-option input:disabled{opacity:.55}
+.permission-history-edit{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:8px;padding-top:8px;border-top:1px dashed #f0dfe5}.permission-history-edit>.permission-option{flex:1 1 170px}.history-edit-time{display:flex;align-items:center;gap:5px;font-size:calc(11px * var(--ts,1));color:var(--mute)}.history-edit-time .in{width:58px;min-height:34px;padding:4px 6px;text-align:center}.history-edit-time em{font-style:normal}
 @media(prefers-reduced-motion:reduce){.ov,.sheet{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 @media(max-width:460px){.history-item{grid-template-columns:36px minmax(0,1fr) auto;gap:8px;padding:10px}.history-icon{width:36px;height:36px;border-radius:12px;font-size:calc(17px * var(--ts,1))}.history-result{min-width:58px}.history-result strong{font-size:calc(15px * var(--ts,1))}.history-main small{font-size:calc(10px * var(--ts,1))}.history-title b{font-size:calc(13px * var(--ts,1))}.select-tools{gap:4px}.icon-tool{width:35px;min-width:35px}}
 .login-wrap{min-height:520px}
@@ -2416,6 +2417,12 @@ const defaultPermissions = role => role === 'admin'
 ? { editStock: true, manageLists: true, manageUsers: false, deleteUsers: false, deleteStock: false, managePermissions: false, manageBranches: false, sideMenu: true, manageJobs: true }
 : role === 'staff' ? { editStock: true, manageLists: false, manageUsers: false, deleteUsers: false, deleteStock: false, managePermissions: false, manageBranches: false, sideMenu: true, manageJobs: false }
 : { editStock: false, manageLists: false, manageUsers: false, deleteUsers: false, deleteStock: false, managePermissions: false, manageBranches: false, sideMenu: false, manageJobs: false };
+const HISTORY_EDIT_DEFAULT_MIN = 180;
+const isHistoryEditUnlimited = user => String(user?.name || '').trim().toLowerCase() === 'kiangkai';
+const historyEditEnabled = user => isHistoryEditUnlimited(user) || user?.permissions?.editHistory !== false;
+const historyEditMinutes = user => { const m = Math.floor(Number(user?.permissions?.editHistoryMinutes)); return Number.isFinite(m) && m > 0 ? Math.min(m, 99999) : HISTORY_EDIT_DEFAULT_MIN; };
+const historyEditLimitMs = user => isHistoryEditUnlimited(user) ? Infinity : (historyEditEnabled(user) ? historyEditMinutes(user) * 60000 : 0);
+const historyEditDurationText = mins => ((Math.floor(mins / 60) ? Math.floor(mins / 60) + ' ชั่วโมง' : '') + (Math.floor(mins / 60) && mins % 60 ? ' ' : '') + (mins % 60 ? mins % 60 + ' นาที' : '')) || '0 นาที';
 const I = {
 plus: '<path d="M12 5v14M5 12h14"/>',
 up: '<path d="M12 20V9m-4 4 4-4 4 4M5 4h14"/>',
@@ -4327,6 +4334,7 @@ return `<div class="sect"><h2>ตั้งค่าระบบ</h2><small>ก�
         <div class="permission-grid">${[
           ['editStock', 'จัดการสต็อก'], ['deleteStock', 'ลบวัตถุดิบ'], ['manageLists', 'แก้ไขรายการตัวเลือก'], ['manageUsers', 'จัดการบัญชี'], ['deleteUsers', 'ลบบัญชีผู้ใช้'], ['managePermissions', 'กำหนดสิทธิ์'], ['resetData', 'รีเซ็ตข้อมูล'], ['sideMenu', 'ใช้งานเมนูด้านข้าง'], ['manageJobs', 'จัดการจ๊อบพนักงาน']
         ].map(([key, label]) => `<label class="permission-option"><input type="checkbox" data-user="${esc(user.name)}" data-permission="${key}" ${fullAccessUser(user) || (key === 'sideMenu' || key === 'manageJobs' ? (user.permissions?.[key] ?? defaultPermissions(user.role)[key]) : user.permissions?.[key]) ? 'checked' : ''} ${fullAccessUser(user) ? 'disabled' : ''}><span>${label}</span></label>`).join('')}</div>
+        ${isHistoryEditUnlimited(user) || user.owner ? '' : `<div class="permission-history-edit"><label class="permission-option"><input type="checkbox" data-user="${esc(user.name)}" data-history-edit-on ${historyEditEnabled(user) ? 'checked' : ''}><span>แก้ไขประวัติของตัวเองได้ ภายใน</span></label><div class="history-edit-time"><input class="in" type="number" min="0" max="999" inputmode="numeric" data-user="${esc(user.name)}" data-history-edit-hours value="${Math.floor(historyEditMinutes(user) / 60)}" ${historyEditEnabled(user) ? '' : 'disabled'} aria-label="ชั่วโมง"><em>ชม.</em><input class="in" type="number" min="0" max="59" inputmode="numeric" data-user="${esc(user.name)}" data-history-edit-mins value="${historyEditMinutes(user) % 60}" ${historyEditEnabled(user) ? '' : 'disabled'} aria-label="นาที"><em>นาที</em></div></div>`}
       </section>`).join('')}</div></div></div>
     </div>` : ''}
     ${can.reset() || can.permissions() ? '</div>' : ''}
@@ -4730,6 +4738,25 @@ finally { if (confirmButton.isConnected) { confirmButton.disabled = false; confi
 };
 const permissionList = $('#permissionList');
 if (permissionList) permissionList.onchange = e => {
+const histInput = e.target.closest('[data-history-edit-on],[data-history-edit-hours],[data-history-edit-mins]');
+if (histInput) {
+if (!can.permissions()) return;
+const hUser = U.find(item => item.name === histInput.dataset.user);
+if (!hUser || hUser.owner || isHistoryEditUnlimited(hUser)) return;
+const box = histInput.closest('.permission-history-edit');
+const on = box.querySelector('[data-history-edit-on]').checked;
+const hrsEl = box.querySelector('[data-history-edit-hours]'), minEl = box.querySelector('[data-history-edit-mins]');
+let total = Math.max(0, Math.floor(Number(hrsEl.value) || 0)) * 60 + Math.max(0, Math.floor(Number(minEl.value) || 0));
+if (on && total < 1) total = HISTORY_EDIT_DEFAULT_MIN;
+total = Math.min(total, 99999);
+hrsEl.value = Math.floor(total / 60); minEl.value = total % 60;
+hrsEl.disabled = minEl.disabled = !on;
+hUser.permissions = { ...defaultPermissions(hUser.role), ...(hUser.permissions || {}), editHistory: on, editHistoryMinutes: total };
+save();
+if (hUser.name === me.name) { me = hUser; build(); }
+toast(on ? 'บันทึกแล้ว: แก้ไขประวัติได้ภายใน ' + historyEditDurationText(total) : 'บันทึกแล้ว: ปิดสิทธิ์แก้ไขประวัติ');
+return;
+}
 const input = e.target.closest('[data-permission]'); if (!input || !can.permissions()) return;
 const user = U.find(item => item.name === input.dataset.user);
 if (!user || user.owner) return;
@@ -5227,7 +5254,7 @@ const inner = `<h3>🍣 จัดการวัตถุดิบ: ${esc(p.name
    <label class="fld"><span id="ml">${MOVE_LABELS[movePin || 'out']}</span><div class="quantity-stepper"><button type="button" data-quantity-step="-1" aria-label="ลดจำนวน">−</button><input class="in" name="n" type="number" min="0" step="1" inputmode="numeric" value="1" required aria-label="จำนวนที่ทำรายการ"><button type="button" data-quantity-step="1" aria-label="เพิ่มจำนวน">+</button></div></label>
    <label class="fld"><span>หมายเหตุ <small style="font-weight:400;color:var(--mute)">(ไม่บังคับ)</small></span><textarea class="in" name="note" rows="2" maxlength="500" placeholder="เช่น ใช้ทำออเดอร์หน้าร้าน หรือปรับยอดจากการตรวจนับ">${esc(rememberedMoveNote)}</textarea></label>
    <label class="move-remember-note" style="display:flex;align-items:center;gap:8px;margin:-5px 0 12px;padding:2px 0;color:var(--mute);font-size:calc(12px * var(--ts,1));line-height:1.4;cursor:pointer"><input type="checkbox" name="rememberNote"${rememberedMoveNote ? ' checked' : ''} style="width:15px;height:15px;min-width:15px;margin:0;accent-color:var(--acc);cursor:pointer"><span>จดจำหมายเหตุนี้เพื่อใช้ซ้ำ</span></label>
-   <div class="operator-note">บันทึกผู้ทำรายการอัตโนมัติ: <b>${esc(me.name)}</b></div><small class="move-edit-hint">💡 หลังบันทึก สามารถแก้ไขรายการได้ที่หน้าประวัติภายใน 5 นาที</small>
+   <div class="operator-note">บันทึกผู้ทำรายการอัตโนมัติ: <b>${esc(me.name)}</b></div><small class="move-edit-hint">💡 ${historyEditLimitMs(me) > 0 ? 'หลังบันทึก สามารถแก้ไขรายการได้ที่หน้าประวัติ' + (isHistoryEditUnlimited(me) ? '' : 'ภายใน ' + historyEditDurationText(historyEditMinutes(me))) : 'บัญชีนี้ไม่มีสิทธิ์แก้ไขประวัติหลังบันทึก'}</small>
    <div class="acts"><button type="button" class="btn sec" id="editProdBtn">แก้ไขวัตถุดิบ</button><button class="btn">ยืนยันทำรายการ</button></div>
   </form>` : ''}
   ${can.del() ? `<div class="acts"><button type="button" class="btn bad" id="deleteProduct">ลบวัตถุดิบ</button></div>` : ''}
@@ -5382,7 +5409,8 @@ function openHistoryEditSheet(entry) {
   if (!entry || !['in','out','adjust'].includes(entry.type)) return;
   const isGlobalEditor = String(me?.name || '').trim().toLowerCase() === 'kiangkai';
   const age = Date.now() - Number(entry.ts || 0);
-  if (!isGlobalEditor && (String(entry.user || '').toLowerCase() !== String(me?.name || '').toLowerCase() || age < 0 || age >= 300000)) { toast('รายการนี้หมดเวลาแก้ไขแล้ว หรือคุณไม่มีสิทธิ์แก้ไข', 1); return; }
+  const editLimitMs = historyEditLimitMs(me);
+  if (!isGlobalEditor && (String(entry.user || '').toLowerCase() !== String(me?.name || '').toLowerCase() || age < 0 || age >= editLimitMs)) { toast('รายการนี้หมดเวลาแก้ไขแล้ว หรือคุณไม่มีสิทธิ์แก้ไข', 1); return; }
   const product = P.find(p => String(p.id) === String(entry.pid));
   if (!product) return toast('ไม่พบวัตถุดิบรายการนี้ในสาขาปัจจุบัน', 1);
   const unit = esc(entry.unit || product.unit || '');
@@ -5406,7 +5434,7 @@ function openHistoryEditSheet(entry) {
     e.preventDefault();
     const type=form.elements.editType.value, amount=Number(form.elements.amount.value), noteValue=String(form.elements.note.value||'').trim();
     if(!Number.isSafeInteger(amount)||(type==='adjust'?amount===0:amount<=0)) return toast(type==='adjust'?'กรุณากรอกค่าปรับยอดเป็นจำนวนเต็มที่ไม่ใช่ศูนย์':'กรุณากรอกจำนวนเป็นจำนวนเต็มที่มากกว่า 0',1);
-    if(!isGlobalEditor&&(Date.now()-Number(entry.ts)<0||Date.now()-Number(entry.ts)>=300000)) return toast('หมดเวลาแก้ไขแล้ว (จำกัด 5 นาที)',1);
+    if(!isGlobalEditor&&(Date.now()-Number(entry.ts)<0||Date.now()-Number(entry.ts)>=editLimitMs)) return toast('หมดเวลาแก้ไขแล้ว (จำกัด '+historyEditDurationText(historyEditMinutes(me))+')',1);
     const amountToSave=type==='adjust'?amount:Math.abs(amount);
     const pinHtml='<div class="history-pin-head"><span>🔐</span><div><b>ยืนยันตัวตน</b></div></div>' +
       '<div class="history-pin-summary"><b>ตรวจสอบการแก้ไข</b><span>'+labels[entry.type]+' → '+labels[type]+'</span><span>จำนวน: '+amountToSave+' '+unit+'</span><span>หมายเหตุ: '+esc(noteValue||'ไม่มี')+'</span></div>' +
@@ -5417,7 +5445,7 @@ function openHistoryEditSheet(entry) {
     pf.onsubmit=async ev=>{
       ev.preventDefault(); const button=document.getElementById('confirmHistoryEdit'), pin=String(pf.elements.pin.value||'');
       if(!/^[0-9]{6}$/.test(pin)) return toast('กรุณากรอกรหัสผ่านตัวเลข 6 หลัก',1);
-      if(!isGlobalEditor&&(Date.now()-Number(entry.ts)<0||Date.now()-Number(entry.ts)>=300000)) return toast('หมดเวลาแก้ไขแล้ว (จำกัด 5 นาที)',1);
+      if(!isGlobalEditor&&(Date.now()-Number(entry.ts)<0||Date.now()-Number(entry.ts)>=editLimitMs)) return toast('หมดเวลาแก้ไขแล้ว (จำกัด '+historyEditDurationText(historyEditMinutes(me))+')',1);
       button.disabled=true; button.textContent='กำลังตรวจสอบ…';
       try { const result=await cloudRpc('api_history_edit',{p_token:cloudToken,p_branch_id:currentBranch.id,p_ts:Number(entry.ts),p_pid:String(entry.pid),p_original_type:entry.type,p_new_type:type,p_amount:amountToSave,p_note:noteValue,p_pin_hash:await hash(pin)});
         if(!result?.ok) throw new Error(result?.error||'บันทึกการแก้ไขไม่สำเร็จ');
@@ -5466,12 +5494,13 @@ const rowHtml = (x, rowIndex = 0) => {
     const movementIcon = historyIcons[x.type] || historyIcons.adjust;
     const isGlobalEditor = String(me?.name || '').trim().toLowerCase() === 'kiangkai';
     const age = Date.now() - Number(x.ts || 0);
-    const canEditHistory = ['in','out','adjust'].includes(x.type) && (isGlobalEditor || (String(x.user || '').toLowerCase() === String(me?.name || '').toLowerCase() && age >= 0 && age < 300000));
+    const editLimitMs = historyEditLimitMs(me);
+    const canEditHistory = ['in','out','adjust'].includes(x.type) && (isGlobalEditor || (String(x.user || '').toLowerCase() === String(me?.name || '').toLowerCase() && age >= 0 && age < editLimitMs));
     const editButtonId = 'historyEdit-' + Number(x.ts || 0) + '-' + String(x.pid || '').replace(/[^a-zA-Z0-9_-]/g, '_') + '-' + x.type;
-    if (canEditHistory && !isGlobalEditor) setTimeout(() => document.getElementById(editButtonId)?.remove(), Math.max(0, 300000 - age));
+    if (canEditHistory && !isGlobalEditor && editLimitMs - age < 2147483647) setTimeout(() => document.getElementById(editButtonId)?.remove(), Math.max(0, editLimitMs - age));
     const editedMeta = x.editedAt ? `<small class="history-edited">✏️ แก้ไขประวัติแล้ว · โดย ${esc(x.editedBy || 'ไม่ทราบ')} · ${historyDateFormatter.format(new Date(Number(x.editedAt)))}</small>` : '';
     const editButton = canEditHistory ? `<button type="button" class="history-edit-btn" id="${editButtonId}" data-history-edit="1">✏️ แก้ไขประวัติ</button>` : '';
-    const editWindowNote = age >= 0 && age < 300000 && ['in','out','adjust'].includes(x.type) ? '<small class="history-edit-window">แก้ไขได้ภายใน 5 นาทีหลังทำรายการ</small>' : '';
+    const editWindowNote = !isGlobalEditor && canEditHistory ? '<small class="history-edit-window">แก้ไขได้ภายใน ' + historyEditDurationText(historyEditMinutes(me)) + 'หลังทำรายการ</small>' : '';
     return `<article class="history-item" data-history-ts="${Number(x.ts)}" data-history-pid="${esc(x.pid || '')}" data-history-type="${esc(x.type)}"><div class="history-icon ${t[1]}">${movementIcon}</div><div class="history-main"><div class="history-title"><b>${esc(x.pname || 'วัตถุดิบ')}</b><span class="history-badge ${t[1]}">${t[0]}</span>${x.editedAt ? '<span class="history-badge history-edited-badge">แก้ไขแล้ว</span>' : ''}</div><div class="history-meta-line"><small>${esc(x.user || 'ไม่ทราบผู้ใช้')} · ${esc(role)}</small><small class="history-time">${date}</small></div>${x.note ? `<small class="history-note"><b>หมายเหตุ:</b> ${esc(x.note)}</small>` : ''}${editedMeta}${editWindowNote}</div><div class="history-result">${editButton}${amount ? `<div class="hr-amt"><strong class="${t[1]}">${delta}${num(Math.abs(amount))}</strong><small>${esc(unit)}</small></div>` : ''}<span class="hr-ba"><em>ก่อน</em> <b>${num(x.before || 0)}</b> <i>→</i> <em>หลัง</em> <b>${num(x.after || 0)}</b></span></div></article>`;
 };
 histState = { rows: l, rowHtml, shown: Math.min(HIST_INITIAL_PAGE, l.length) };
