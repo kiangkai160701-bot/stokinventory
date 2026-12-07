@@ -5421,7 +5421,7 @@ function openHistoryEditSheet(entry) {
     '<label><input type="radio" name="editType" value="out" ' + (entry.type==='out'?'checked':'') + '><span>📤 เบิกจ่าย</span></label>' +
     '<label><input type="radio" name="editType" value="in" ' + (entry.type==='in'?'checked':'') + '><span>📥 รับเข้า</span></label>' +
     '<label><input type="radio" name="editType" value="adjust" ' + (entry.type==='adjust'?'checked':'') + '><span>⚖️ ปรับยอด</span></label></div>' +
-    '<label class="fld"><span id="historyEditAmountLabel">' + (entry.type==='adjust'?'จำนวนปรับยอด (ใส่ค่าติดลบได้)':'จำนวน') + ' <small>(' + unit + ')</small></span><input class="in" name="amount" type="number" step="1" inputmode="numeric" required value="' + initialAmount + '"></label>' +
+    '<label class="fld"><span id="historyEditAmountLabel">' + (entry.type==='adjust'?'จำนวนปรับยอด (ใส่ค่าติดลบได้)':'จำนวน') + ' <small>(' + unit + ')</small></span><input class="in" name="amount" type="number" step="1" inputmode="numeric" required value="' + initialAmount + '"><small style="display:block;color:var(--mute);margin-top:5px">ใส่ 0 เพื่อแก้ไขเฉพาะหมายเหตุ โดยคงจำนวนและสต็อกเดิมไว้</small></label>' +
     '<label class="fld"><span>หมายเหตุ <small style="font-weight:400;color:var(--mute)">(ไม่บังคับ)</small></span><textarea class="in" name="note" rows="2" maxlength="500" placeholder="ระบุหมายเหตุของรายการนี้">' + esc(note) + '</textarea></label>' +
     '<div class="history-edit-audit">การแก้ไขจะเก็บรายละเอียดเดิม ผู้แก้ไข และเวลาที่แก้ไขไว้ในประวัติ</div><div class="acts"><button type="button" class="btn sec" id="cancelHistoryEdit">ยกเลิก</button><button type="submit" class="btn">ตรวจสอบและยืนยัน</button></div></form>';
   openModal(html, 'history-edit');
@@ -5431,11 +5431,11 @@ function openHistoryEditSheet(entry) {
   form.onsubmit = e => {
     e.preventDefault();
     const type=form.elements.editType.value, amount=Number(form.elements.amount.value), noteValue=String(form.elements.note.value||'').trim();
-    if(!Number.isSafeInteger(amount)||(type==='adjust'?amount===0:amount<=0)) return toast(type==='adjust'?'กรุณากรอกค่าปรับยอดเป็นจำนวนเต็มที่ไม่ใช่ศูนย์':'กรุณากรอกจำนวนเป็นจำนวนเต็มที่มากกว่า 0',1);
+    if(!Number.isSafeInteger(amount)||(amount<0&&type!=='adjust')||(amount===0&&type!==entry.type)) return toast(amount===0?'ใส่ 0 ได้เมื่อคงประเภทเดิม เพื่อแก้ไขเฉพาะหมายเหตุ':'กรุณากรอกจำนวนเป็นจำนวนเต็มที่ถูกต้อง',1);
     if(!isGlobalEditor&&(Date.now()-Number(entry.ts)<0||Date.now()-Number(entry.ts)>=editLimitMs)) return toast('หมดเวลาแก้ไขแล้ว (จำกัด '+historyEditDurationText(historyEditMinutes(me))+')',1);
-    const amountToSave=type==='adjust'?amount:Math.abs(amount);
+    const noteOnly=amount===0, amountToSave=noteOnly?0:(type==='adjust'?amount:Math.abs(amount));
     const pinHtml='<div class="history-pin-head"><span>🔐</span><div><b>ยืนยันตัวตน</b></div></div>' +
-      '<div class="history-pin-summary"><b>ตรวจสอบการแก้ไข</b><span>'+labels[entry.type]+' → '+labels[type]+'</span><span>จำนวน: '+amountToSave+' '+unit+'</span><span>หมายเหตุ: '+esc(noteValue||'ไม่มี')+'</span></div>' +
+      '<div class="history-pin-summary"><b>ตรวจสอบการแก้ไข</b><span>'+labels[entry.type]+' → '+labels[type]+'</span><span>จำนวน: '+(noteOnly?'ไม่เปลี่ยนจำนวน (แก้ไขหมายเหตุเท่านั้น)':amountToSave+' '+unit)+'</span><span>หมายเหตุ: '+esc(noteValue||'ไม่มี')+'</span></div>' +
       '<form id="historyEditPinForm"><label class="fld"><span>รหัสผ่าน 6 หลัก</span><input class="in" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="current-password" placeholder="••••••" required></label><div class="acts"><button type="button" class="btn sec" id="cancelHistoryPin">กลับไปแก้ไข</button><button type="submit" class="btn" id="confirmHistoryEdit">ยืนยันการแก้ไข</button></div></form>';
     openModal(pinHtml,'history-edit-pin');
     const pf=document.getElementById('historyEditPinForm');
@@ -5447,7 +5447,7 @@ function openHistoryEditSheet(entry) {
       button.disabled=true; button.textContent='กำลังตรวจสอบ…';
       try { const result=await cloudRpc('api_history_edit',{p_token:cloudToken,p_branch_id:currentBranch.id,p_ts:Number(entry.ts),p_pid:String(entry.pid),p_original_type:entry.type,p_new_type:type,p_amount:amountToSave,p_note:noteValue,p_pin_hash:await hash(pin)});
         if(!result?.ok) throw new Error(result?.error||'บันทึกการแก้ไขไม่สำเร็จ');
-        applyCloudState(result.state); syncSnapshot=cloneData(result.state); syncVersion=result.version||syncVersion; render(false,true); closeModal(); toast('แก้ไขประวัติและปรับยอดสต็อกเรียบร้อย');
+        applyCloudState(result.state); syncSnapshot=cloneData(result.state); syncVersion=result.version||syncVersion; render(false,true); closeModal(); toast(noteOnly?'แก้ไขหมายเหตุเรียบร้อย โดยไม่เปลี่ยนสต็อก':'แก้ไขประวัติและปรับยอดสต็อกเรียบร้อย');
       } catch(error) { toast(error.message||'บันทึกการแก้ไขไม่สำเร็จ',1); button.disabled=false; button.textContent='ยืนยันการแก้ไข'; }
     };
   };
