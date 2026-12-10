@@ -1624,8 +1624,8 @@ button,.btn,[role=button],a,input,select,label{touch-action:manipulation}
 .top-runway{position:fixed;left:30px;right:30px;top:auto;bottom:calc(12px + 44px + env(safe-area-inset-bottom,0px));width:auto;height:20px;overflow:hidden;pointer-events:none!important;z-index:41;--rn-dist:0px;--rn-dur:12s;contain:layout paint style;will-change:transform;transform:translateZ(0)}
 .top-runway[hidden]{display:none}
 .top-runway *{pointer-events:none!important}
-.rn-train{position:absolute;left:0;bottom:0;display:block;height:17px;animation:rnRun var(--rn-dur) linear infinite;will-change:transform}
-.rn-flip{display:flex;gap:5px;height:17px;animation:rnFlip var(--rn-dur) linear infinite}
+.rn-train{position:absolute;left:0;bottom:0;display:block;height:17px;will-change:transform}
+.rn-flip{display:flex;gap:5px;height:17px}
 .rn{--ph:calc(var(--i) * -.11s);position:relative;width:14px;height:17px;flex:0 0 14px}
 .rn-bob{position:absolute;inset:0;transform-origin:50% 100%;animation:rnBob .34s ease-in-out infinite;animation-delay:var(--ph)}
 .rn-face{position:absolute;left:50%;top:0;transform:translateX(-50%);font-size:calc(11px * var(--ts,1));line-height:1;font-family:var(--font),"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
@@ -1644,6 +1644,7 @@ button,.btn,[role=button],a,input,select,label{touch-action:manipulation}
 @keyframes rnArm{0%{transform:rotate(-45deg)}100%{transform:rotate(45deg)}}
 @keyframes rnDust{0%{opacity:.55;transform:translateX(0) scale(.4)}100%{opacity:0;transform:translateX(-5px) scale(1.2)}}
 html.formal-theme .top-runway{display:none!important}
+@media(prefers-reduced-motion:reduce){.top-runway *{animation:none!important}}
 .runner-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .runner-toggle-row>div{min-width:0}
 .runner-toggle-row .settings-hint{margin:3px 0 0}
@@ -2571,8 +2572,19 @@ lane.style.right = (14 + inset) + 'px';
 lane.style.bottom = 'calc(12px + env(safe-area-inset-bottom,0px) + ' + Math.max(0, Math.round(nav.offsetHeight) - 1) + 'px)';
 const train = lane.querySelector('.rn-train'); if (!train) return;
 const dist = Math.max(0, lane.clientWidth - train.offsetWidth);
-lane.style.setProperty('--rn-dist', dist + 'px');
-lane.style.setProperty('--rn-dur', Math.min(34, Math.max(7, dist / 24)).toFixed(1) + 's');
+runTopRunners(train, dist);
+}
+function runTopRunners(train, dist) {
+  if (!train.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (train._dist === dist) return;
+  const ms = Math.min(34, Math.max(7, dist / 24)) * 1000;
+  const old = train._run, p = old ? ((old.currentTime || 0) % train._ms) / train._ms : 0;
+  train._anims?.forEach(a => a.cancel());
+  const opt = { duration: ms, iterations: Infinity };
+  const run = train.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${dist}px)` }, { transform: 'translateX(0)' }], opt);
+  const flip = train.firstElementChild.animate([1, 1, -1, -1, 1].map((x, i) => ({ transform: `scaleX(${x})`, offset: [0, .4999, .5, .9999, 1][i] })), opt);
+  run.currentTime = flip.currentTime = p * ms;
+  Object.assign(train, { _dist: dist, _ms: ms, _run: run, _anims: [run, flip] });
 }
 function renderTopRunners() {
 const lane = document.getElementById('topRunway'); if (!lane) return;
